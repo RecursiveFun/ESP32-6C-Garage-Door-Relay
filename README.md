@@ -9,6 +9,32 @@ WiFi-controlled garage door opener firmware for the **ESP32-C6 Relay X1 (B versi
 | MCU | ESP32-C6 (RISC-V dual-core, WiFi 6, BLE 5.3) |
 | Relay | 1× 5V relay — AC 250V / DC 30V max |
 | Power | DC 7–60V **or** USB-C 5V (use one supply only) |
+| Programming | **5P UART header** (recommended) or Type-C USB |
+
+### First flash — 5P UART (required)
+
+**The first firmware install must be done over the 5-pin TTL/UART header.** OTA and web upload only work after this firmware is already running on the board.
+
+Type-C USB is often unreliable on Windows, and the board used did not have a CP2102 or CH340 chip on board for USB flashing. Use a **USB-TTL adapter** (e.g. CP2102, CH340) on the board’s **5P header**:
+
+```
+Adapter RX  ←  board TX  (GPIO16)
+Adapter TX  →  board RX  (GPIO17)
+Adapter GND →  board GND
+```
+
+Power the board via Type-C **or** DC 7–60V (either is fine for logic).
+
+To enter download mode: hold **BOOT** (GPIO **9**) while connecting power or pressing reset, then release after upload starts.
+
+Set the serial port in `platformio.ini` (`upload_port` / `monitor_port`) to your adapter’s COM port (e.g. `COM5`), then flash:
+
+```bash
+python -m platformio run -t upload
+python -m platformio device monitor
+```
+
+After the first UART flash and WiFi setup, all later updates can be done over WiFi (see **OTA updates** below).
 
 ### Default GPIO mapping (B version)
 
@@ -49,25 +75,27 @@ Wire a magnetic reed switch between GPIO and GND. Set `PIN_DOOR_SENSOR` in `conf
 - Cooldown between triggers (3 s default)
 - Live status API (`/api/status`)
 - Door open/closed display when a sensor is connected
-- **OTA updates** — wireless flash via PlatformIO or browser upload
+- **OTA updates** — wireless flash via PlatformIO or browser upload (after first UART install)
 
 ## Quick start
 
 ### Prerequisites
 
 - [PlatformIO](https://platformio.org/) (VS Code extension or CLI)
-- USB data cable (USB-C on board)
-- On first flash: hold **BOOT** (GPIO9) while plugging in or pressing reset if upload fails
+- **USB-TTL adapter** for the **first flash** (5P UART header — see above)
+- USB-C or DC power for the board
 
 **Important:** ESP32-C6 requires **ESP-IDF 5.1+** (Arduino core **3.x**). This project uses the [pioarduino platform](https://github.com/pioarduino/platform-espressif32) — already configured in `platformio.ini`. Do not switch to the stock `platform = espressif32` entry; it ships Arduino 2.x and will fail with *"C6 requires ESP-IDF of 5.1.0 or newer"*.
 
-### Build and flash
+### Build and flash (first time — UART only)
 
 ```bash
-cd "ESP32-6C Garage"
-pio run -t upload
-pio device monitor
+cd "ESP32-6C Garage Door Relay"
+python -m platformio run -t upload --upload-port COM5
+python -m platformio device monitor --port COM5
 ```
+
+Replace `COM5` with your USB-TTL adapter’s port. Edit `upload_port` and `monitor_port` in `platformio.ini` to match.
 
 ### First boot — WiFi setup
 
@@ -118,7 +146,7 @@ Re-flash after changes.
 
 ## OTA updates
 
-After the first USB flash, you can update firmware over WiFi without unplugging the board.
+After the **first UART flash** and WiFi setup, you can update firmware over WiFi without using the 5P header again.
 
 ### Method 1 — PlatformIO (recommended)
 
@@ -147,7 +175,7 @@ During any OTA update, relay triggers are blocked and the status LED stays on.
 
 - The partition table is `min_spiffs` (dual OTA app slots) — required for safe over-the-air installs.
 - Set `OTA_PASSWORD` in `include/config.h` and keep `upload_flags --auth=` in `platformio.ini` in sync.
-- If OTA upload fails, fall back to USB flash once, then retry OTA.
+- If OTA upload fails, fall back to a **5P UART flash** once, then retry OTA.
 
 ## API
 
@@ -197,10 +225,10 @@ pio run -t upload
 ## Project structure
 
 ```
-ESP32-6C Garage/
-├── platformio.ini      # ESP32-C6 build config
-├── include/config.h      # Pins, timing, credentials
-├── src/main.cpp          # Firmware + embedded web UI
+ESP32-6C Garage Door Relay/
+├── platformio.ini        # ESP32-C6 build config (set COM port for UART)
+├── include/config.h        # Pins, timing, credentials
+├── src/main.cpp            # Firmware + embedded web UI
 └── README.md
 ```
 
