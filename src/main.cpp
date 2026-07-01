@@ -3,7 +3,7 @@
  *
  * Drives a single relay with a momentary pulse (parallel to a wall button) to
  * operate a garage door opener. Control paths:
- *   - Web UI at /          (HTTP Basic Auth)
+ *   - Web UI at /          (JWT Bearer)
  *   - Physical button on PIN_BUTTON
  *   - REST API             (see route table in setup())
  *
@@ -23,7 +23,9 @@
 #include <ArduinoJson.h>
 #include <ArduinoOTA.h>
 #include <Update.h>
+#include <time.h>
 #include "config.h"
+#include "jwt_auth.h"
 
 // =============================================================================
 // Global state
@@ -154,15 +156,57 @@ static void updateRelayPulse() {
 }
 
 // =============================================================================
-// HTTP Basic Auth (shared by web UI and API)
+// JWT Bearer auth
 // =============================================================================
 
-static bool checkAuth() {
-  if (!server.authenticate(WEB_USERNAME, WEB_PASSWORD)) {
-    server.requestAuthentication();
+static bool extractBearer(String& tokenOut) {
+  if (!server.hasHeader("Authorization")) {
     return false;
   }
-  return true;
+  String auth = server.header("Authorization");
+  if (!auth.startsWith("Bearer ")) {
+    return false;
+  }
+  tokenOut = auth.substring(7);
+  return tokenOut.length() > 0;
+}
+
+static bool checkApiKey() {
+  String token;
+  if (!extractBearer(token)) {
+    return false;
+  }
+  return token == String(API_KEY);
+}
+
+static bool checkAuth() {
+  String token;
+  if (!extractBearer(token)) {
+    return false;
+  }
+  if (token == String(API_KEY)) {
+    return true;
+  }
+  return jwtVerify(token, JWT_SECRET, time(nullptr));
+}
+
+static void sendUnauthorized() {
+  server.sendHeader("WWW-Authenticate", "Bearer");
+  server.send(401, "application/json", "{\"error\":\"Unauthorized\"}");
+}
+
+static void syncNetworkTime() {
+  configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+
+  struct tm timeinfo;
+  for (int i = 0; i < 20; i++) {
+    if (getLocalTime(&timeinfo)) {
+      Serial.printf("[time] NTP synced: %s", asctime(&timeinfo));
+      return;
+    }
+    delay(500);
+  }
+  Serial.println("[time] NTP sync failed — JWT auth unavailable until clock is set");
 }
 
 // =============================================================================
@@ -215,6 +259,12 @@ footer a{color:var(--accent);text-decoration:none}
 footer a:hover{text-decoration:underline}
 .toast{position:fixed;bottom:1.5rem;left:50%;transform:translateX(-50%) translateY(120%);background:var(--card);border:1px solid var(--border);padding:.75rem 1.25rem;border-radius:.5rem;font-size:.875rem;transition:transform .3s;z-index:10}
 .toast.show{transform:translateX(-50%) translateY(0)}
+.login-overlay{position:fixed;inset:0;background:rgba(15,23,42,.92);display:flex;align-items:center;justify-content:center;z-index:20;padding:1.5rem}
+.login-card{background:var(--card);border:1px solid var(--border);border-radius:1rem;padding:1.75rem;max-width:20rem;width:100%}
+.login-card h2{font-size:1.1rem;margin-bottom:.5rem}
+.login-card p{color:var(--muted);font-size:.875rem;margin-bottom:1rem}
+.login-card input{width:100%;padding:.75rem;border:1px solid var(--border);border-radius:.5rem;background:#0f172a;color:var(--text);margin-bottom:1rem}
+.login-card .btn{margin-top:0}
 </style>
 </head>
 <body>
@@ -240,7 +290,6 @@ footer a:hover{text-decoration:underline}
     <button class="btn btn-primary" id="toggleBtn" onclick="toggleDoor()">Open / Close</button>
     <dl class="meta">
       <div><dt>WiFi</dt><dd id="wifiInfo">—</dd></div>
-      <div><dt>IP</dt><dd id="ipInfo">—</dd></div>
       <div><dt>Uptime</dt><dd id="uptimeInfo">—</dd></div>
       <div><dt>Version</dt><dd id="versionInfo">—</dd></div>
       <div><dt>Chip</dt><dd>ESP32-C6</dd></div>
@@ -248,15 +297,39 @@ footer a:hover{text-decoration:underline}
   </div>
 </main>
 <footer>ESP32-C6 Relay X1 · <a href="/update">Firmware Update</a></footer>
+<div class="login-overlay" id="loginOverlay" style="display:none">
+  <div class="login-card">
+    <h2>Enter API key</h2>
+    <p>Same key as <code>API_KEY</code> in config.h</p>
+    <input type="password" id="tokenInput" placeholder="API key" autocomplete="off">
+    <button class="btn btn-primary" onclick="saveToken()">Continue</button>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 <script>
+function getToken(){return sessionStorage.getItem('jwt')||''}
+function authHeaders(extra){return Object.assign({},extra||{},{'Authorization':'Bearer '+getToken()})}
+function showLogin(){document.getElementById('loginOverlay').style.display='flex'}
+function hideLogin(){document.getElementById('loginOverlay').style.display='none'}
+async function saveToken(){
+  const key=document.getElementById('tokenInput').value.trim();
+  if(!key){toast('Enter an API key');return}
+  try{
+    const r=await fetch('/api/auth/token',{method:'POST',headers:{'Authorization':'Bearer '+key}});
+    if(!r.ok){toast('Invalid API key');return}
+    const d=await r.json();
+    sessionStorage.setItem('jwt',d.token);
+    hideLogin();fetchStatus();
+  }catch(e){toast('Request failed')}
+}
+if(!getToken())showLogin();
 let busy=false;
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2500)}
 function fmtUptime(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}h ${m}m`:`${m}m ${sec}s`}
 async function fetchStatus(){
   try{
-    const r=await fetch('/api/status');
-    if(!r.ok)throw new Error('auth');
+    const r=await fetch('/api/status',{headers:authHeaders()});
+    if(r.status===401){sessionStorage.removeItem('jwt');showLogin();throw new Error('auth')}
     const d=await r.json();
     document.getElementById('deviceName').textContent=d.name||'Garage Door';
     document.getElementById('connBadge').textContent='Online';
@@ -267,7 +340,6 @@ async function fetchStatus(){
     const icon=document.getElementById('doorIcon');
     icon.className='door-icon '+st;
     document.getElementById('wifiInfo').textContent=d.ssid||'—';
-    document.getElementById('ipInfo').textContent=d.ip||'—';
     document.getElementById('uptimeInfo').textContent=fmtUptime(d.uptime||0);
     document.getElementById('versionInfo').textContent=d.version||'—';
     const rs=document.getElementById('relaySwitch');
@@ -286,7 +358,7 @@ async function toggleDoor(){
   const btn=document.getElementById('toggleBtn');
   btn.disabled=true;btn.textContent='Activating…';
   try{
-    const r=await fetch('/api/trigger',{method:'POST'});
+    const r=await fetch('/api/trigger',{method:'POST',headers:authHeaders()});
     const d=await r.json();
     toast(d.ok?'Door triggered!':(d.message||'Could not trigger'));
   }catch(e){toast('Request failed')}
@@ -296,7 +368,7 @@ async function setRelayEnabled(on){
   const sw=document.getElementById('relaySwitch');
   sw.disabled=true;
   try{
-    const r=await fetch('/api/relay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})});
+    const r=await fetch('/api/relay',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({enabled:on})});
     const d=await r.json();
     if(!d.ok){sw.checked=!on;toast(d.message||'Could not update relay')}
     else toast(on?'Relay enabled':'Relay disabled');
@@ -349,6 +421,8 @@ input[type=file]{width:100%;padding:.75rem;border:1px dashed var(--border);borde
   <a class="back" href="/">← Back to garage</a>
 </div>
 <script>
+function getToken(){return sessionStorage.getItem('jwt')||''}
+if(!getToken()){location.href='/';}
 document.getElementById('form').onsubmit=async e=>{
   e.preventDefault();
   const f=document.getElementById('fw').files[0];
@@ -357,6 +431,7 @@ document.getElementById('form').onsubmit=async e=>{
   btn.disabled=true;msg.textContent='Uploading…';prog.style.display='block';
   const xhr=new XMLHttpRequest();
   xhr.open('POST','/update');
+  xhr.setRequestHeader('Authorization','Bearer '+getToken());
   xhr.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100)+'%'};
   xhr.onload=()=>{
     btn.disabled=false;
@@ -407,12 +482,14 @@ static void setupArduinoOta() {
 }
 
 static void handleUpdateForm() {
-  if (!checkAuth()) return;
   server.send_P(200, "text/html", UPDATE_HTML);
 }
 
 static void handleUpdateDone() {
-  if (!checkAuth()) return;
+  if (!checkAuth()) {
+    sendUnauthorized();
+    return;
+  }
   otaInProgress = false;
   setLed(false);
   if (Update.hasError()) {
@@ -431,6 +508,10 @@ static void handleUpdateUpload() {
 
   switch (upload.status) {
     case UPLOAD_FILE_START:
+      if (!checkAuth()) {
+        otaInProgress = false;
+        return;
+      }
       otaInProgress = true;
       setRelay(false);
       setLed(true);
@@ -472,22 +553,54 @@ static void handleUpdateUpload() {
 // REST API & web routes
 //
 //   GET  /              Main control UI
+//   POST /api/auth/token Exchange API_KEY for JWT
 //   GET  /api/status    JSON device state (polled by UI every 2s)
 //   POST /api/trigger   Start garage pulse
 //   POST /api/relay     Body: {"enabled": true|false}
 //   GET  /update        Firmware upload form
 //   POST /update        Multipart .bin upload (handleUpdateUpload)
 //
-// All routes require HTTP Basic Auth (WEB_USERNAME / WEB_PASSWORD).
+// Protected routes require Authorization: Bearer <JWT>.
+// POST /api/auth/token accepts Authorization: Bearer <API_KEY>.
+// GET / and GET /update serve HTML without auth (API key entered in the browser).
 // =============================================================================
 
+static void handleAuthToken() {
+  if (!checkApiKey()) {
+    sendUnauthorized();
+    return;
+  }
+
+  time_t now = time(nullptr);
+  if (!jwtClockReady(now)) {
+    server.send(503, "application/json", "{\"error\":\"Clock not synced\"}");
+    return;
+  }
+
+  String jwt;
+  if (!jwtCreate(jwt, JWT_SECRET, now, JWT_EXPIRY_SEC)) {
+    server.send(500, "application/json", "{\"error\":\"Token creation failed\"}");
+    return;
+  }
+
+  JsonDocument doc;
+  doc["token"] = jwt;
+  doc["expires_in"] = JWT_EXPIRY_SEC;
+
+  String out;
+  serializeJson(doc, out);
+  server.send(200, "application/json", out);
+}
+
 static void handleRoot() {
-  if (!checkAuth()) return;
   server.send_P(200, "text/html", INDEX_HTML);
 }
 
 static void handleStatus() {
-  if (!checkAuth()) return;
+  if (!checkAuth()) {
+    sendUnauthorized();
+    return;
+  }
 
   doorState = readDoorSensor();
   unsigned long now = millis();
@@ -500,7 +613,6 @@ static void handleStatus() {
   doc["door"] = doorStateStr(doorState);
   doc["busy"] = relayBusy;
   doc["cooldown"] = cooldown;
-  doc["ip"] = WiFi.localIP().toString();
   doc["ssid"] = WiFi.SSID();
   doc["rssi"] = WiFi.RSSI();
   doc["uptime"] = millis() / 1000;
@@ -515,7 +627,10 @@ static void handleStatus() {
 }
 
 static void handleTrigger() {
-  if (!checkAuth()) return;
+  if (!checkAuth()) {
+    sendUnauthorized();
+    return;
+  }
 
   bool ok = triggerGarageDoor("web");
   JsonDocument doc;
@@ -531,7 +646,10 @@ static void handleTrigger() {
 }
 
 static void handleRelaySet() {
-  if (!checkAuth()) return;
+  if (!checkAuth()) {
+    sendUnauthorized();
+    return;
+  }
 
   if (relayBusy || otaInProgress) {
     JsonDocument doc;
@@ -634,7 +752,10 @@ void setup() {
     Serial.printf("mDNS: http://%s.local\n", MDNS_HOSTNAME);
   }
 
+  syncNetworkTime();
+
   server.on("/", HTTP_GET, handleRoot);
+  server.on("/api/auth/token", HTTP_POST, handleAuthToken);
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/trigger", HTTP_POST, handleTrigger);
   server.on("/api/relay", HTTP_POST, handleRelaySet);
@@ -646,7 +767,7 @@ void setup() {
   setupArduinoOta();
 
   Serial.println("Web server started");
-  Serial.printf("Open http://%s/  (user: %s)\n", WiFi.localIP().toString().c_str(), WEB_USERNAME);
+  Serial.printf("Open http://%s/\n", WiFi.localIP().toString().c_str());
   Serial.printf("OTA: pio run -e esp32-c6-devkitc-1-ota -t upload\n");
 
   // Visual confirmation that setup completed

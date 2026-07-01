@@ -39,12 +39,13 @@
 // -----------------------------------------------------------------------------
 // Security — change defaults before installing on a real garage door
 // -----------------------------------------------------------------------------
-#define WEB_USERNAME      "admin"
-#define WEB_PASSWORD      "garage123"
-#define OTA_PASSWORD      "garage123"   // ArduinoOTA + web /update upload
+#define API_KEY           "ChangeME"   // Exchange for JWT at POST /api/auth/token
+#define JWT_SECRET        "ChangeME"   // HS256 signing key (use a long random value)
+#define JWT_EXPIRY_SEC    86400                 // JWT lifetime (24 hours)
+#define OTA_PASSWORD      "ChangeME"   // ArduinoOTA (port 3232)
 
 // -----------------------------------------------------------------------------
 // Device identity (shown in web UI and /api/status)
 // -----------------------------------------------------------------------------
 #define DEVICE_NAME       "Garage Door"
-#define FIRMWARE_VERSION  "1.1"
+#define FIRMWARE_VERSION  "1.2"

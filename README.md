@@ -68,7 +68,7 @@ Wire a magnetic reed switch between GPIO and GND. Set `PIN_DOOR_SENSOR` in `conf
 ## Features
 
 - Modern responsive web UI (mobile-friendly)
-- HTTP basic auth
+- Bearer auth — API key or JWT (HS256)
 - WiFi captive portal for first-time setup (`GarageDoor-Setup` AP)
 - mDNS: `http://garage-door.local`
 - Physical button triggers the same pulse
@@ -111,14 +111,7 @@ Open in a browser:
 - `http://garage-door.local` (if mDNS works on your network), or
 - `http://<device-ip>/`
 
-Default login (change in `include/config.h` before deploying):
-
-| Field | Default |
-|-------|---------|
-| Username | `admin` |
-| Password | `garage123` |
-
-Click **Open / Close** to pulse the relay.
+Enter your **API key** when prompted. The web UI exchanges it for a short-lived JWT via `POST /api/auth/token` and stores the JWT in session storage.
 
 ## Configuration
 
@@ -133,14 +126,17 @@ Edit `include/config.h`:
 #define PULSE_MS           500
 #define COOLDOWN_MS       3000
 
-#define WEB_USERNAME      "admin"
-#define WEB_PASSWORD      "your-secure-password"
+#define API_KEY           "your-secure-api-key"
+#define JWT_SECRET        "your-jwt-signing-secret"
+#define JWT_EXPIRY_SEC    86400
 
 #define MDNS_HOSTNAME     "garage-door"
 #define DEVICE_NAME       "Garage Door"
-#define FIRMWARE_VERSION  "1.1"
+#define FIRMWARE_VERSION  "1.2"
 #define OTA_PASSWORD      "your-ota-password"
 ```
+
+Keep `OTA_PASSWORD` in sync with `upload_flags --auth=` in `platformio.ini`.
 
 Re-flash after changes.
 
@@ -154,7 +150,7 @@ After the **first UART flash** and WiFi setup, you can update firmware over WiFi
 python -m platformio run -e esp32-c6-devkitc-1-ota -t upload
 ```
 
-This uses the `esp32-c6-devkitc-1-ota` environment, which uploads to `garage-door.local` with password `garage123` (change in `platformio.ini` and `config.h` to match `OTA_PASSWORD`).
+This uses the `esp32-c6-devkitc-1-ota` environment, which uploads to `garage-door.local` with the password set in `platformio.ini` (`--auth=` must match `OTA_PASSWORD` in `config.h`).
 
 Override the host if mDNS does not resolve:
 
@@ -165,7 +161,7 @@ python -m platformio run -e esp32-c6-devkitc-1-ota -t upload --upload-port 192.1
 ### Method 2 — Web upload
 
 1. Build the firmware: `python -m platformio run`
-2. Open `http://garage-door.local/update` (log in with web credentials).
+2. Open `http://garage-door.local/update` (enter your API key on the main page first).
 3. Select `.pio/build/esp32-c6-devkitc-1/firmware.bin` and upload.
 4. The board reboots automatically on success.
 
@@ -179,15 +175,20 @@ During any OTA update, relay triggers are blocked and the status LED stays on.
 
 ## API
 
-All endpoints require HTTP Basic Auth.
+Protected routes accept `Authorization: Bearer <token>` where `<token>` is either:
 
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/` | Web UI |
-| GET | `/update` | Firmware upload page |
-| POST | `/update` | Upload `.bin` firmware |
-| GET | `/api/status` | JSON status |
-| POST | `/api/trigger` | Pulse relay |
+- **API key** — same value as `API_KEY` in `config.h` (used by the Android app over Cloudflare tunnel), or
+- **JWT** — obtained via `POST /api/auth/token` (used by the web UI on LAN)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/` | — | Web UI (API key entered in browser) |
+| GET | `/update` | — | Firmware upload page |
+| POST | `/api/auth/token` | API key | Issue JWT (web UI only; blocked by tunnel) |
+| POST | `/update` | API key or JWT | Upload `.bin` firmware |
+| GET | `/api/status` | API key or JWT | JSON status |
+| POST | `/api/trigger` | API key or JWT | Pulse relay |
+| POST | `/api/relay` | API key or JWT | Enable/disable relay output |
 
 **Example status response:**
 
@@ -197,15 +198,36 @@ All endpoints require HTTP Basic Auth.
   "door": "closed",
   "busy": false,
   "cooldown": false,
-  "ip": "192.168.1.42",
   "ssid": "MyWiFi",
   "rssi": -62,
   "uptime": 3600,
   "chip": "ESP32-C6",
-  "version": "1.1",
-  "relay_pin": 19
+  "version": "1.2",
+  "relay_pin": 19,
+  "relay_enabled": true
 }
 ```
+
+## Cloudflare tunnel (remote access)
+
+To expose the device to the Android app over cellular, run a Cloudflare tunnel on your LAN and expose **only** the two API paths. Block everything else (web UI, OTA, auth token):
+
+```yaml
+ingress:
+  - hostname: garage.noturserver.online
+    path: /api/status
+    service: http://<esp32-lan-ip>:80
+  - hostname: garage.noturserver.online
+    path: /api/trigger
+    service: http://<esp32-lan-ip>:80
+  - hostname: garage.noturserver.online
+    service: http_status:404
+  - service: http_status:404
+```
+
+The Android app sends `Authorization: Bearer <API_KEY>` directly to these endpoints — no JWT exchange required.
+
+See the companion **GarageDoorApp** project for the Android client.
 
 ## Reset WiFi credentials
 
@@ -219,16 +241,17 @@ pio run -t upload
 ## Safety
 
 - Relay handles opener low-voltage control only — do not switch mains through this board unless you know what you are doing.
-- Use a strong `WEB_PASSWORD` on any network you do not fully trust.
+- Use strong `API_KEY` and `JWT_SECRET` values on any network you do not fully trust.
 - Keep the cooldown to avoid stressing the opener motor.
+- `/api/trigger` is a **toggle pulse** — it does not know door state.
 
 ## Project structure
 
 ```
 ESP32-6C Garage Door Relay/
 ├── platformio.ini        # ESP32-C6 build config (set COM port for UART)
-├── include/config.h        # Pins, timing, credentials
-├── src/main.cpp            # Firmware + embedded web UI
+├── include/config.h      # Pins, timing, credentials
+├── src/main.cpp          # Firmware + embedded web UI
 └── README.md
 ```
 
