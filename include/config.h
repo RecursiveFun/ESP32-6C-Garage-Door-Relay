@@ -3,8 +3,8 @@
 // =============================================================================
 // ESP32-C6 Garage Door Controller — hardware & runtime configuration
 //
-// Edit this file before deploying. All tunables live here so firmware logic in
-// main.cpp stays board-agnostic.
+// Edit this file before deploying. Secrets live in config.secrets.h (gitignored).
+// Copy config.secrets.h.example → config.secrets.h and set your values.
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -37,12 +37,27 @@
 #define MDNS_HOSTNAME     "garage-door"
 
 // -----------------------------------------------------------------------------
-// Security — change defaults before installing on a real garage door
+// Secrets — never commit real values
 // -----------------------------------------------------------------------------
-#define API_KEY           "ChangeME"   // Exchange for JWT at POST /api/auth/token
-#define JWT_SECRET        "ChangeME"   // HS256 signing key (use a long random value)
-#define JWT_EXPIRY_SEC    86400                 // JWT lifetime (24 hours)
-#define OTA_PASSWORD      "ChangeME"   // ArduinoOTA (port 3232)
+#if __has_include("config.secrets.h")
+#include "config.secrets.h"
+#else
+#error "Missing include/config.secrets.h — copy config.secrets.h.example and set your secrets"
+#endif
+
+#ifndef API_KEY
+#error "API_KEY must be defined in config.secrets.h"
+#endif
+#ifndef JWT_SECRET
+#error "JWT_SECRET must be defined in config.secrets.h"
+#endif
+#ifndef OTA_PASSWORD
+#error "OTA_PASSWORD must be defined in config.secrets.h"
+#endif
+
+#ifndef JWT_EXPIRY_SEC
+#define JWT_EXPIRY_SEC    86400   // JWT lifetime (24 hours)
+#endif
 
 // -----------------------------------------------------------------------------
 // Device identity (shown in web UI and /api/status)

@@ -1,0 +1,11 @@
+; Optional local overrides (gitignored).
+; Copy this file to platformio.local.ini and add to platformio.ini:
+;
+;   [platformio]
+;   extra_configs = platformio.local.ini
+;
+; OTA password must match OTA_PASSWORD in include/config.secrets.h
+
+[env:esp32-c6-devkitc-1-ota]
+upload_flags =
+    --auth=your-ota-password

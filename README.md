@@ -115,30 +115,26 @@ Enter your **API key** when prompted. The web UI exchanges it for a short-lived 
 
 ## Configuration
 
-Edit `include/config.h`:
+1. Copy secrets template and edit **local-only** values (gitignored):
+
+```bash
+cp include/config.secrets.h.example include/config.secrets.h
+```
 
 ```cpp
-#define PIN_RELAY        19
-#define PIN_STATUS_LED    8
-#define PIN_BUTTON        9
-#define PIN_DOOR_SENSOR  -1    // e.g. 3 to enable
-
-#define PULSE_MS           500
-#define COOLDOWN_MS       3000
-
+// include/config.secrets.h  (do not commit)
 #define API_KEY           "your-secure-api-key"
-#define JWT_SECRET        "your-jwt-signing-secret"
+#define JWT_SECRET        "your-long-random-jwt-signing-secret"
 #define JWT_EXPIRY_SEC    86400
-
-#define MDNS_HOSTNAME     "garage-door"
-#define DEVICE_NAME       "Garage Door"
-#define FIRMWARE_VERSION  "1.2"
 #define OTA_PASSWORD      "your-ota-password"
 ```
 
-Keep `OTA_PASSWORD` in sync with `upload_flags --auth=` in `platformio.ini`.
+2. Edit pins / timing in `include/config.h` if needed.
 
-Re-flash after changes.
+3. Keep `OTA_PASSWORD` in sync with `upload_flags --auth=` in `platformio.ini`
+   (or override via optional `platformio.local.ini` — see `platformio.local.ini.example`).
+
+Re-flash after secret or config changes.
 
 ## OTA updates
 
@@ -150,7 +146,7 @@ After the **first UART flash** and WiFi setup, you can update firmware over WiFi
 python -m platformio run -e esp32-c6-devkitc-1-ota -t upload
 ```
 
-This uses the `esp32-c6-devkitc-1-ota` environment, which uploads to `garage-door.local` with the password set in `platformio.ini` (`--auth=` must match `OTA_PASSWORD` in `config.h`).
+This uses the `esp32-c6-devkitc-1-ota` environment, which uploads to `garage-door.local` with the password set in `platformio.ini` (`--auth=` must match `OTA_PASSWORD` in `config.secrets.h`).
 
 Override the host if mDNS does not resolve:
 
@@ -170,14 +166,14 @@ During any OTA update, relay triggers are blocked and the status LED stays on.
 ### OTA notes
 
 - The partition table is `min_spiffs` (dual OTA app slots) — required for safe over-the-air installs.
-- Set `OTA_PASSWORD` in `include/config.h` and keep `upload_flags --auth=` in `platformio.ini` in sync.
+- Set `OTA_PASSWORD` in `include/config.secrets.h` and keep `upload_flags --auth=` in `platformio.ini` in sync.
 - If OTA upload fails, fall back to a **5P UART flash** once, then retry OTA.
 
 ## API
 
 Protected routes accept `Authorization: Bearer <token>` where `<token>` is either:
 
-- **API key** — same value as `API_KEY` in `config.h` (used by the Android app over Cloudflare tunnel), or
+- **API key** — same value as `API_KEY` in `config.secrets.h` (used by the Android app over Cloudflare tunnel), or
 - **JWT** — obtained via `POST /api/auth/token` (used by the web UI on LAN)
 
 | Method | Path | Auth | Description |
@@ -214,13 +210,13 @@ To expose the device to the Android app over cellular, run a Cloudflare tunnel o
 
 ```yaml
 ingress:
-  - hostname: garage.noturserver.online
+  - hostname: garage-api.example.com
     path: /api/status
-    service: http://<esp32-lan-ip>:80
-  - hostname: garage.noturserver.online
+    service: http://ESP32_LAN_IP:80
+  - hostname: garage-api.example.com
     path: /api/trigger
-    service: http://<esp32-lan-ip>:80
-  - hostname: garage.noturserver.online
+    service: http://ESP32_LAN_IP:80
+  - hostname: garage-api.example.com
     service: http_status:404
   - service: http_status:404
 ```
@@ -249,11 +245,15 @@ pio run -t upload
 
 ```
 ESP32-6C Garage Door Relay/
-├── platformio.ini        # ESP32-C6 build config (set COM port for UART)
-├── include/config.h      # Pins, timing, credentials
-├── src/main.cpp          # Firmware + embedded web UI
+├── platformio.ini              # Build config (placeholder OTA auth)
+├── platformio.local.ini.example
+├── include/config.h            # Pins, timing (no secrets)
+├── include/config.secrets.h.example
+├── src/main.cpp                # Firmware + embedded web UI
 └── README.md
 ```
+
+**Do not commit** `include/config.secrets.h` or `platformio.local.ini`.
 
 ## License
 

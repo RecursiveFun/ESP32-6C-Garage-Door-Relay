@@ -4,5 +4,10 @@
 .vscode/launch.json
 .vscode/ipch
 
-# Local overrides (copy from include/config.h and customize)
+# Secrets — never commit
+include/config.secrets.h
 include/config.local.h
+platformio.local.ini
+*.pem
+*.key
+credentials*.json
